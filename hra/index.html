@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#07091B">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Tač saund</title>
+<!--
+  Vlastná HTML šablóna Tač saund pre web (preset „Web“, html/custom_html_shell).
+  Exponát (Windows) ju nepoužíva. Engine sa načíta hneď, zvuk sa odomkne až ťuknutím na „Ťukni a hraj“
+  (prehliadače púšťajú zvuk len po geste používateľa). Bez vlákien → stačí bežný hosting (GitHub Pages).
+-->
+<style>
+:root { --bg: #07091B; --panel: #10152F; --text: #F5F4FF; --muted: #B5B7D2; --accent: #52DFC0; --rec: #F45579; }
+html, body, #canvas { margin: 0; padding: 0; border: 0; }
+html, body { width: 100%; height: 100%; background: var(--bg); }
+body {
+	color: var(--text);
+	overflow: hidden;
+	touch-action: none;
+	overscroll-behavior: none;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+	font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
+}
+#canvas { display: block; position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; }
+#canvas:focus { outline: none; }
+
+.overlay {
+	position: fixed; inset: 0; z-index: 10;
+	display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.4rem;
+	background: radial-gradient(ellipse at 50% 40%, #151938 0%, var(--bg) 70%);
+	text-align: center; padding: 1.5rem; box-sizing: border-box;
+}
+.overlay h1 { margin: 0; font-size: clamp(2.2rem, 7vw, 4.5rem); font-weight: 800; letter-spacing: 0.02em; }
+.overlay p { margin: 0; color: var(--muted); font-size: clamp(0.95rem, 2.4vw, 1.2rem); max-width: 34rem; line-height: 1.45; }
+.bar { width: min(22rem, 70vw); height: 6px; border-radius: 3px; background: #1d2246; overflow: hidden; }
+.bar > div { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s; }
+#tap {
+	font: inherit; font-size: clamp(1.4rem, 4.5vw, 2.2rem); font-weight: 800; color: var(--bg);
+	background: var(--accent); border: 0; border-radius: 999px; padding: 0.9em 2.2em; cursor: pointer;
+	box-shadow: 0 0 0 0 rgba(82, 223, 192, 0.55); animation: pulz 1.8s infinite; display: none;
+}
+@keyframes pulz { 70% { box-shadow: 0 0 0 22px rgba(82, 223, 192, 0); } 100% { box-shadow: 0 0 0 0 rgba(82, 223, 192, 0); } }
+#back { color: var(--muted); font-size: 0.95rem; text-decoration: none; opacity: 0.8; }
+#back:hover { opacity: 1; text-decoration: underline; }
+#notice { display: none; color: #ffd2dc; background: #3a1724; border: 1px solid var(--rec); border-radius: 0.6rem; padding: 1rem; max-width: 34rem; }
+#rotate {
+	display: none; position: fixed; left: 0; right: 0; top: 0; z-index: 5; pointer-events: none;
+	padding: 0.5rem; text-align: center; font-size: 0.9rem; color: var(--text); background: rgba(16, 21, 47, 0.88);
+}
+@media (orientation: portrait) and (max-width: 700px) { #rotate { display: block; } }
+</style>
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+</head>
+<body>
+<canvas id="canvas">Prehliadač nepodporuje canvas.</canvas>
+<noscript>Tač saund potrebuje zapnutý JavaScript.</noscript>
+<div id="rotate">Otoč zariadenie na šírku – hra je širokouhlá.</div>
+
+<div id="status" class="overlay">
+	<h1>Tač saund</h1>
+	<p id="loading-text">Načítavam…</p>
+	<div class="bar" id="bar"><div id="bar-fill"></div></div>
+	<button id="tap" type="button">Ťukni a hraj</button>
+	<div id="notice"></div>
+	<a id="back" href="../">← späť</a>
+</div>
+
+<script>
+// Zachytí AudioContexty (Godot aj mikrofón), aby sa dali odomknúť ťuknutím a po prerušení (iOS, prepnutie karty)
+// znova spustiť. window.tacSaundAudio slúži aj na kontrolu zvuku pri testoch v konzole.
+(function () {
+	const audio = window.tacSaundAudio = { contexts: [], outputs: [] };
+	['AudioContext', 'webkitAudioContext'].forEach(function (name) {
+		const Original = window[name];
+		if (!Original) return;
+		window[name] = new Proxy(Original, {
+			construct: function (target, args, newTarget) {
+				const ctx = Reflect.construct(target, args, newTarget);
+				audio.contexts.push(ctx);
+				return ctx;
+			},
+		});
+	});
+	if (window.AudioNode && window.AudioDestinationNode) {
+		const connect = AudioNode.prototype.connect;
+		AudioNode.prototype.connect = function (target) {
+			if (target instanceof AudioDestinationNode && audio.outputs.indexOf(this) < 0) audio.outputs.push(this);
+			return connect.apply(this, arguments);
+		};
+	}
+	audio.resume = function () {
+		audio.contexts.forEach(function (ctx) {
+			if (ctx.state !== 'running' && ctx.state !== 'closed') {
+				try { ctx.resume(); } catch (e) { /* zatvorený kontext */ }
+			}
+		});
+	};
+	['pointerdown', 'touchend', 'keydown'].forEach(function (type) {
+		window.addEventListener(type, audio.resume, { capture: true, passive: true });
+	});
+	document.addEventListener('visibilitychange', function () { if (!document.hidden) audio.resume(); });
+}());
+</script>
+<script src="index.js"></script>
+<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":3684536,"index.wasm":37700666},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const status = document.getElementById('status');
+	const loadingText = document.getElementById('loading-text');
+	const bar = document.getElementById('bar');
+	const barFill = document.getElementById('bar-fill');
+	const tap = document.getElementById('tap');
+	const notice = document.getElementById('notice');
+	const canvas = document.getElementById('canvas');
+
+	canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+	function fail(err) {
+		console.error(err);
+		loadingText.style.display = 'none';
+		bar.style.display = 'none';
+		notice.textContent = 'Hru sa nepodarilo spustiť: ' + (err && err.message ? err.message : String(err));
+		notice.style.display = 'block';
+	}
+
+	function start() {
+		window.tacSaundAudio.resume();
+		const root = document.documentElement;
+		const fs = root.requestFullscreen || root.webkitRequestFullscreen;
+		const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+		if (fs && coarse) {
+			try {
+				const p = fs.call(root, { navigationUI: 'hide' });
+				if (p && p.catch) p.catch(function () {});
+			} catch (e) { /* fullscreen nie je povinný */ }
+		}
+		status.remove();
+		canvas.focus();
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		fail(new Error('Prehliadaču chýba: ' + missing.join(', ')));
+		return;
+	}
+
+	engine.startGame({
+		onProgress: function (current, total) {
+			if (current > 0 && total > 0) {
+				const pct = Math.min(100, Math.round(current / total * 100));
+				barFill.style.width = pct + '%';
+				loadingText.textContent = 'Načítavam… ' + pct + ' %';
+			}
+		},
+	}).then(function () {
+		loadingText.textContent = 'Kreslením vytváraš hudbu. Zapni si zvuk.';
+		bar.style.display = 'none';
+		tap.style.display = 'inline-block';
+		tap.addEventListener('click', start, { once: true });
+	}, fail);
+}());
+</script>
+</body>
+</html>
+
