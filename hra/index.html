@@ -53,7 +53,7 @@ body {
 	display: none; position: fixed; left: 0; right: 0; top: 0; z-index: 5; pointer-events: none;
 	padding: 0.5rem; text-align: center; font-size: 0.9rem; color: var(--text); background: rgba(16, 21, 47, 0.88);
 }
-@media (orientation: portrait) and (max-width: 700px) { #rotate { display: block; } }
+@media (orientation: portrait) and (max-width: 700px) and (pointer: coarse) { #rotate { display: block; } }
 </style>
 <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
@@ -123,6 +123,7 @@ const engine = new Engine(GODOT_CONFIG);
 	const tap = document.getElementById('tap');
 	const notice = document.getElementById('notice');
 	const canvas = document.getElementById('canvas');
+	let ready = false;
 
 	canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
@@ -157,13 +158,14 @@ const engine = new Engine(GODOT_CONFIG);
 
 	engine.startGame({
 		onProgress: function (current, total) {
-			if (current > 0 && total > 0) {
+			if (!ready && current > 0 && total > 0) {
 				const pct = Math.min(100, Math.round(current / total * 100));
 				barFill.style.width = pct + '%';
 				loadingText.textContent = 'Načítavam… ' + pct + ' %';
 			}
 		},
 	}).then(function () {
+		ready = true;
 		loadingText.textContent = 'Kreslením vytváraš hudbu. Zapni si zvuk.';
 		bar.style.display = 'none';
 		tap.style.display = 'inline-block';
